@@ -1,0 +1,9 @@
+{
+  "card.empty": "Nothing here yet",
+  "card.failed": "Failed: %1",
+  "card.exited": "The command failed with code %1",
+  "panel.collapse": "Collapse",
+  "panel.expand": "Expand",
+  "panel.change": "Change this panel with your agent",
+  "panel.noWidgets": "No widgets yet. Use + to add one with your agent, or edit ~/.config/omarchy/sideboard/config.json."
+}

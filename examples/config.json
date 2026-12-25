@@ -1,0 +1,30 @@
+{
+  "side": "left",
+  "width": 320,
+  "widgets": [
+    {
+      "id": "t3",
+      "title": "T3 Code",
+      "icon": "󰭹",
+      "command": "sideboard-t3",
+      "interval": 5,
+      "rowCommand": "sideboard-t3 open \"$1\""
+    },
+    {
+      "id": "agent",
+      "title": "Agent",
+      "icon": "󰚩",
+      "terminal": "omarchy-agent --inline",
+      "width": 820,
+      "height": 1000
+    },
+    {
+      "id": "x",
+      "title": "X",
+      "icon": "𝕏",
+      "url": "https://x.com/",
+      "width": 520,
+      "height": 0
+    }
+  ]
+}

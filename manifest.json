@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "magniswerfer.sideboard",
+  "name": "Sideboard",
+  "version": "0.1.0",
+  "author": "Magniswerfer",
+  "description": "A side panel that stays put across workspaces, with live cards and real windows that open on hover",
+  "kinds": ["service"],
+  "entryPoints": { "service": "Service.qml" }
+}
