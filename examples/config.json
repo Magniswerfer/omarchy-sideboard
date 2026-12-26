@@ -24,7 +24,8 @@
       "icon": "𝕏",
       "url": "https://x.com/",
       "width": 520,
-      "height": 0
+      "height": 0,
+      "quitAfter": 10
     }
   ]
 }

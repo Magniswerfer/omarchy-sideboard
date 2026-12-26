@@ -16,7 +16,7 @@ Saving the file updates the panel at once. Edit it in place and keep what the us
 A widget shows something, opens something, or both.
 
 ```json
-{ "id": "x", "title": "X", "icon": "𝕏", "url": "https://x.com/", "width": 520, "height": 0 }
+{ "id": "x", "title": "X", "icon": "𝕏", "url": "https://x.com/", "width": 520, "height": 0, "quitAfter": 10 }
 ```
 
 | Setting | Meaning |
@@ -40,8 +40,9 @@ and, if the defaults don't fit:
 | `width`, `height` | 480 (terminal: 760), 900 | In pixels. Height `0` is the full height |
 | `openOn` | `hover` | `click` opens only on a click. Clicking always holds the window open until the next click |
 | `keep` | `opened` | What happens to a hidden window. `opened`: starts on first use and stays running. `always`: starts with the desktop, so the first hover is instant. `never`: closes when hidden |
+| `quitAfter` | 0 | Minutes a window may stay hidden before it closes to free its memory. The next hover starts it again. `0` leaves it running |
 
-Every running web app holds memory, so use `always` only when the user wants that one ready.
+A hidden web app holds a few hundred MB, so give pages that are only read, like X or a dashboard, a `quitAfter` of 10. Leave it out for anything that plays sound or holds work in progress, such as Spotify, YouTube or an agent. Use `always` only when the user wants that one ready.
 
 **To show something**, use one of `command` or `qml`.
 

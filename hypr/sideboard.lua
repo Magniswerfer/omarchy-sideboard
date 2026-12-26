@@ -11,6 +11,7 @@ local PARK = "special:sideboard"
 local TAG = "sideboard-" -- on a peek's window for as long as it is one
 local ARRIVING = "arriving-sideboard-" -- put there by the rule of the launch it belongs to
 local TICK = 60 -- ms between looks at the pointer while a peek is open
+local QUIT_CHECK = 30000 -- ms between looks for peeks hidden long enough to close
 local LAUNCH_TIMEOUT = 25000 -- ms to wait for a peek's window
 
 if type(rawget(_G, "sideboard")) == "table" and sideboard.stop then
@@ -24,9 +25,10 @@ local conf = { peeks = {}, order = {}, side = "left", gap = 10, close_delay = 40
 local windows = {} -- peek id -> window address
 local rules = {} -- peek id -> the window rule that is on only while it launches
 local launching = {} -- peek id -> ms since its command ran
+local hidden_since = {} -- peek id -> when it was hidden, in seconds
 local open = nil -- { id, held, top, bottom, away, shown, beside }
 local subscriptions = {}
-local tick_timer, launch_timer, detach_timer
+local tick_timer, launch_timer, quit_timer, detach_timer
 
 local function dispatch(dispatcher)
   hl.dispatch(dispatcher)
@@ -122,6 +124,18 @@ local function place(peek, top, bottom)
   return math.floor(x), math.floor(y), math.floor(w), math.floor(h), monitor
 end
 
+-- Seconds a peek may stay hidden before it is closed, or 0 for as long as it likes.
+local function quit_after(id)
+  return conf.peeks[id] and conf.peeks[id].quit_after or 0
+end
+
+local function start_quit_clock(id)
+  if quit_after(id) > 0 then
+    hidden_since[id] = os.time()
+    quit_timer:set_enabled(true)
+  end
+end
+
 local function park(id)
   local window = window_of(id)
   if not window then
@@ -136,6 +150,7 @@ local function park(id)
     dispatch(hl.dsp.window.close({ window = target }))
   else
     dispatch(hl.dsp.window.move({ window = target, workspace = PARK, follow = false }))
+    start_quit_clock(id)
   end
 end
 
@@ -152,6 +167,7 @@ local function reveal(focus)
   dispatch(hl.dsp.window.move({ window = target, x = x, y = y }))
   dispatch(hl.dsp.window.pin({ window = target, action = "on" }))
   dispatch(hl.dsp.window.alter_zorder({ window = target, mode = "top" }))
+  hidden_since[open.id] = nil
   open.shown = true
   open.beside = panel_place()
   if focus then
@@ -197,6 +213,8 @@ local function adopt(id, window)
   finish_launch(id)
   if open and open.id == id then
     reveal(open.held)
+  else
+    start_quit_clock(id)
   end
   announce()
 end
@@ -288,7 +306,17 @@ function S.configure(next_conf)
   if open and open.shown then
     reveal(false)
   end
+  for id in pairs(windows) do
+    if not (open and open.id == id) and not hidden_since[id] then
+      start_quit_clock(id)
+    end
+  end
   for _, id in ipairs(conf.order) do
+    -- Omarchy gives floating windows a titlebar, which peeks have no use for.
+    -- One rule each, since a rule only matches a tag by its whole name.
+    if hl.plugin and hl.plugin.hyprbars then
+      hl.window_rule({ name = "sideboard-bare-" .. id, match = { tag = TAG .. id }, ["hyprbars:no_bar"] = true })
+    end
     if conf.peeks[id].keep == "always" and not windows[id] then
       launch(id)
     end
@@ -358,6 +386,7 @@ end
 function S.stop()
   tick_timer:set_enabled(false)
   launch_timer:set_enabled(false)
+  quit_timer:set_enabled(false)
   detach_timer:set_enabled(false)
   for _, rule in pairs(rules) do
     rule:set_enabled(false)
@@ -409,6 +438,20 @@ launch_timer = hl.timer(function()
   end
 end, { timeout = 500, type = "repeat" })
 launch_timer:set_enabled(false)
+quit_timer = hl.timer(function()
+  for id, since in pairs(hidden_since) do
+    if quit_after(id) == 0 or not windows[id] then
+      hidden_since[id] = nil
+    elseif os.time() - since >= quit_after(id) then
+      hidden_since[id] = nil
+      S.quit(id)
+    end
+  end
+  if not next(hidden_since) then
+    quit_timer:set_enabled(false)
+  end
+end, { timeout = QUIT_CHECK, type = "repeat" })
+quit_timer:set_enabled(false)
 detach_timer = hl.timer(release, { timeout = 10000, type = "repeat" })
 detach_timer:set_enabled(false)
 

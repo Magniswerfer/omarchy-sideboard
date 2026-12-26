@@ -69,7 +69,8 @@ Put one on a key in `~/.config/hypr/bindings.lua`:
 
 ## Good to know
 
-- Hidden windows keep running, so music keeps playing. Each one also keeps its memory; set `"keep": "never"` to close a window whenever it hides.
+- Hidden windows keep running, so music keeps playing. Each web app also holds a few hundred MB. `"quitAfter": 10` closes a window once it has been hidden for ten minutes, as the X widget does from the start, and `"keep": "never"` closes it at once.
+- The panel itself costs next to nothing: it only does work when a card refreshes or a window is open.
 - A window you tile yourself becomes an ordinary window. The next hover starts a new one.
 - If you disable the plugin, windows it was hiding come back to your workspace after about ten seconds.
 - `command`, `rowCommand`, `terminal`, `app` and `qml` run with your permissions. Read a config from someone else before you use it.
@@ -77,7 +78,7 @@ Put one on a key in `~/.config/hypr/bindings.lua`:
 
 ## How it works
 
-The panel is a plugin for the Omarchy shell. The part that opens, places and hides windows is [a small Lua engine](hypr/sideboard.lua) that runs inside Hyprland, where it knows the pointer and every window without starting processes. Hidden windows sit on a special workspace and are tagged, so they survive a shell restart or a config reload.
+The panel is a plugin for the Omarchy shell, written in QML. The part that opens, places and hides windows is [a small Lua engine](hypr/sideboard.lua) that runs inside Hyprland, where it knows the pointer and every window without starting processes. Hidden windows sit on a special workspace and are tagged, so they survive a shell restart or a config reload.
 
 To work on it, clone the repo and link it in place of an installed copy:
 

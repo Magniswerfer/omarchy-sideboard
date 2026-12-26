@@ -10,7 +10,7 @@ var MAX_ROWS = 40
 var MAX_TEXT = 300
 
 var PANEL_KEYS = ["$schema", "side", "width", "collapsed", "reserve", "opacity", "monitor", "gap", "openDelay", "closeDelay", "widgets"]
-var WIDGET_KEYS = ["id", "title", "icon", "command", "interval", "rowCommand", "qml", "url", "terminal", "cwd", "app", "match", "width", "height", "keep", "openOn", "enabled"]
+var WIDGET_KEYS = ["id", "title", "icon", "command", "interval", "rowCommand", "qml", "url", "terminal", "cwd", "app", "match", "width", "height", "keep", "quitAfter", "openOn", "enabled"]
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -124,6 +124,7 @@ function parse(text) {
       width: Math.round(number(source, "width", source.terminal ? 760 : 480, 160, 4000, where)),
       height: Math.round(number(source, "height", 900, 0, 4000, where)),
       keep: choice(source, "keep", ["opened", "always", "never"], where),
+      quitAfter: number(source, "quitAfter", 0, 0, 1440, where),
       openOn: choice(source, "openOn", ["hover", "click"], where)
     }
     var opens = [widget.url, widget.terminal, widget.app].filter(function(value) { return value !== "" })
@@ -193,7 +194,7 @@ function peekOf(widget) {
   } else {
     command = (widget.cwd ? "cd " + shellPath(widget.cwd) + " && " : "") + widget.app
   }
-  return { command: command, match: match, width: widget.width, height: widget.height, keep: widget.keep }
+  return { command: command, match: match, width: widget.width, height: widget.height, keep: widget.keep, quit_after: widget.quitAfter * 60 }
 }
 
 function engineConfig(config, monitor) {
