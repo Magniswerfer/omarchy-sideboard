@@ -1,133 +1,76 @@
-#!/usr/bin/python3
-"""T3 Code threads as a Sideboard card.
+#!/bin/bash
+# T3 Code threads as a Sideboard card.
+#
+#   sideboard-t3              print the card: threads waiting on you, running, and finished
+#   sideboard-t3 open <id>    open a thread in T3 Code
+#
+# Reads T3 Code's own database, read-only. It is not a public interface, so an
+# update to T3 Code can change it; the card then shows the error instead of
+# guessing. It runs every few seconds, so it is one query and no interpreter.
 
-sideboard-t3              print the card: threads waiting on you, running, and finished
-sideboard-t3 open <id>    open a thread in T3 Code
+data="${T3CODE_HOME:-$HOME/.t3}/userdata"
 
-Reads T3 Code's own database, read-only. It is not a public interface, so an
-update to T3 Code can change it; the card then says so instead of guessing.
-"""
-
-import json
-import os
-import re
-import sqlite3
-import subprocess
-import sys
-from datetime import datetime, timezone
-from pathlib import Path
-from urllib.parse import quote
-
-DATA = Path(os.environ.get("T3CODE_HOME") or Path.home() / ".t3") / "userdata"
-MAX_ROWS = 8
-
-QUERY = """
-SELECT t.thread_id, t.title, p.title,
-       coalesce(json_extract(t.payload_json, '$.settledAt'), ''),
-       coalesce(json_extract(t.payload_json, '$.snoozedUntil'), ''),
-       t.updated_at,
-       (SELECT r.status FROM orchestration_v2_projection_runs r
-         WHERE r.thread_id = t.thread_id ORDER BY r.ordinal DESC LIMIT 1),
-       EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q
-         WHERE q.thread_id = t.thread_id AND q.status = 'pending')
-  FROM orchestration_v2_projection_threads t
-  LEFT JOIN projection_projects p ON p.project_id = t.project_id
- WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
-   AND t.thread_id NOT LIKE 'thread:subagent:%'
- ORDER BY t.updated_at DESC
- LIMIT 200
-"""
-
-# Order on the card, then how each is labelled.
-STATES = {
-    "waiting": (0, "needs you", "warning"),
-    "failed": (1, "failed", "urgent"),
-    "running": (2, "running", "accent"),
-    "queued": (3, "queued", "muted"),
-    "done": (4, "", ""),
+card() {
+  if [[ ! -f $data/statev2.sqlite ]]; then
+    echo '{"hidden":true}'
+    return
+  fi
+  sqlite3 -readonly -batch -init /dev/null -cmd ".timeout 2000" "$data/statev2.sqlite" <<'SQL'
+WITH recent AS (
+  SELECT t.thread_id AS id, t.title, p.title AS project, t.updated_at,
+         coalesce(json_extract(t.payload_json, '$.settledAt'), '') <> ''
+           OR coalesce(julianday(json_extract(t.payload_json, '$.snoozedUntil')), 0) > julianday('now') AS away,
+         (SELECT r.status FROM orchestration_v2_projection_runs r
+           WHERE r.thread_id = t.thread_id ORDER BY r.ordinal DESC LIMIT 1) AS run,
+         EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q
+           WHERE q.thread_id = t.thread_id AND q.status = 'pending') AS waiting,
+         CAST((julianday('now') - julianday(t.updated_at)) * 1440 AS INTEGER) AS minutes
+    FROM orchestration_v2_projection_threads t
+    LEFT JOIN projection_projects p ON p.project_id = t.project_id
+   WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+     AND t.thread_id NOT LIKE 'thread:subagent:%'
+   ORDER BY t.updated_at DESC
+   LIMIT 200
+), states(state, place, label, tone) AS (
+  VALUES ('waiting', 0, 'needs you', 'warning'), ('failed', 1, 'failed', 'urgent'),
+         ('running', 2, 'running', 'accent'), ('queued', 3, 'queued', 'muted'), ('completed', 4, NULL, '')
+), shown AS (
+  SELECT recent.*, states.*,
+         CASE WHEN minutes < 1 THEN 'now' WHEN minutes < 60 THEN minutes || 'm'
+              WHEN minutes < 1440 THEN (minutes / 60) || 'h' ELSE (minutes / 1440) || 'd' END AS ago
+    FROM recent JOIN states ON state = CASE WHEN waiting THEN 'waiting' ELSE run END
+   WHERE state IN ('waiting', 'running', 'queued') OR NOT away
+), counts AS (
+  SELECT count(*) FILTER (WHERE state = 'waiting') AS waiting,
+         count(*) FILTER (WHERE state = 'running') AS running FROM shown
+)
+SELECT json_object(
+  'value', CASE WHEN waiting THEN waiting || ' waiting' WHEN running THEN running || ' running' ELSE '' END,
+  'alert', json(iif(waiting, 'true', 'false')),
+  'empty', 'No open threads',
+  'rows', json((SELECT json_group_array(json_object(
+             'text', coalesce(nullif(title, ''), 'Untitled'),
+             'detail', concat_ws(' · ', nullif(project, ''), coalesce(label, ago)),
+             'tone', tone, 'arg', id))
+             FROM (SELECT * FROM shown ORDER BY place, updated_at DESC LIMIT 8))))
+  FROM counts;
+SQL
 }
 
+open_thread() {
+  local environment
+  environment=$(<"$data/environment-id") || exit 1
+  if [[ ! $environment =~ ^[A-Za-z0-9-]+$ || ! $1 =~ ^[A-Za-z0-9:_-]+$ ]]; then
+    echo "T3 Code's ids look different than expected" >&2
+    exit 1
+  fi
+  gio open "t3code://threads/$environment/$1" || exit 1
+  # The link moves T3 Code to the thread; this brings its window forward.
+  hyprctl dispatch 'hl.dsp.focus({ window = "class:^com\\.t3tools\\.T3Code$" })' >/dev/null
+}
 
-def ago(stamp):
-    try:
-        then = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError:
-        return ""
-    minutes = int((datetime.now(timezone.utc) - then).total_seconds() // 60)
-    if minutes < 1:
-        return "now"
-    if minutes < 60:
-        return f"{minutes}m"
-    if minutes < 60 * 24:
-        return f"{minutes // 60}h"
-    return f"{minutes // (60 * 24)}d"
-
-
-def state_of(last_run, settled, snoozed, waiting):
-    if waiting:
-        return "waiting"
-    if last_run in ("running", "queued"):
-        return last_run
-    if settled or snoozed > datetime.now(timezone.utc).isoformat():
-        return None
-    if last_run == "failed":
-        return "failed"
-    return "done" if last_run == "completed" else None
-
-
-def card():
-    database = DATA / "statev2.sqlite"
-    if not database.exists():
-        return {"hidden": True}
-    connection = sqlite3.connect(f"file:{quote(str(database))}?mode=ro", uri=True, timeout=2)
-    try:
-        threads = connection.execute(QUERY).fetchall()
-    finally:
-        connection.close()
-
-    found = []
-    for thread, title, project, settled, snoozed, updated, last_run, waiting in threads:
-        state = state_of(last_run, settled, snoozed, waiting)
-        if state:
-            found.append((state, thread, title, project, updated))
-    # Stable, so each state keeps its newest first.
-    found.sort(key=lambda item: STATES[item[0]][0])
-
-    rows = []
-    for state, thread, title, project, updated in found[:MAX_ROWS]:
-        _, label, tone = STATES[state]
-        detail = " · ".join(part for part in (project, label or ago(updated)) if part)
-        rows.append({"text": title or "Untitled", "detail": detail, "tone": tone, "arg": thread})
-    waiting = sum(1 for item in found if item[0] == "waiting")
-    running = sum(1 for item in found if item[0] == "running")
-    return {
-        "value": f"{waiting} waiting" if waiting else f"{running} running" if running else "",
-        "alert": waiting > 0,
-        "rows": rows,
-        "empty": "No open threads",
-    }
-
-
-def open_thread(thread):
-    environment = (DATA / "environment-id").read_text().strip()
-    if not re.fullmatch(r"[A-Za-z0-9-]+", environment):
-        sys.exit("T3 Code's environment id looks different than expected")
-    link = f"t3code://threads/{environment}/{quote(thread, safe=':')}"
-    subprocess.run(["gio", "open", link], check=True)
-    # The link moves T3 Code to the thread; this brings its window forward.
-    subprocess.run(
-        ["hyprctl", "dispatch", 'hl.dsp.focus({ window = "class:^com\\\\.t3tools\\\\.T3Code$" })'],
-        stdout=subprocess.DEVNULL,
-    )
-
-
-if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "open":
-        open_thread(sys.argv[2])
-    elif len(sys.argv) == 1:
-        try:
-            print(json.dumps(card()))
-        except sqlite3.Error as error:
-            sys.exit(f"T3 Code's database: {error}")
-    else:
-        sys.exit(__doc__)
+case "$#:${1:-}" in
+0:) card ;;
+2:open) open_thread "$2" ;;
+*) echo "usage: sideboard-t3 [open <id>]" >&2; exit 2 ;;
+esac
