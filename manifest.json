@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "magniswerfer.sideboard",
   "name": "Sideboard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Magniswerfer",
-  "description": "A side panel that stays put across workspaces, with live cards and real windows that open on hover",
+  "description": "A widget bar that stays put across workspaces, with live cards, media controls and a small widget for any terminal program",
   "kinds": ["service"],
   "entryPoints": { "service": "Service.qml" }
 }

@@ -26,6 +26,7 @@ local windows = {} -- peek id -> window address
 local rules = {} -- peek id -> the window rule that is on only while it launches
 local launching = {} -- peek id -> ms since its command ran
 local hidden_since = {} -- peek id -> when it was hidden, in seconds
+local busy = {} -- peek ids that are playing something, which quit_after leaves alone
 local open = nil -- { id, held, top, bottom, away, shown, beside }
 local subscriptions = {}
 local tick_timer, launch_timer, quit_timer, detach_timer
@@ -369,6 +370,19 @@ function S.toggle(id, top, bottom)
   end
 end
 
+-- Starts a peek's window without showing it.
+function S.start(id)
+  if conf.peeks[id] and not window_of(id) then
+    windows[id] = nil
+    launch(id)
+    announce()
+  end
+end
+
+function S.set_busy(id, is_busy)
+  busy[id] = is_busy or nil
+end
+
 -- Closes a peek's window for good, freeing its memory until the next peek.
 function S.quit(id)
   local window = window_of(id)
@@ -442,6 +456,8 @@ quit_timer = hl.timer(function()
   for id, since in pairs(hidden_since) do
     if quit_after(id) == 0 or not windows[id] then
       hidden_since[id] = nil
+    elseif busy[id] then
+      hidden_since[id] = os.time()
     elseif os.time() - since >= quit_after(id) then
       hidden_since[id] = nil
       S.quit(id)

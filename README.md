@@ -1,12 +1,13 @@
 # Sideboard
 
-A side panel for [Omarchy](https://omarchy.org) that stays put across workspaces. Its widgets show live cards, and open real windows when you hover them: X, YouTube, your coding agent, any terminal or app.
+A bar of widgets at the side of your [Omarchy](https://omarchy.org) desktop, the same on every workspace. Play your podcasts, follow your agents, see your builds, and open the full program from its widget when you need more.
 
-![The panel on the left, with a web page opened by hovering its row](docs/hover.png)
+![The panel with podcasts, agent threads and builds, and the podcast player opened from its widget](docs/widgets.png)
 
-- **Hover a row** and its window opens beside the panel. Move into the window to use it, or away and it hides again, still running.
-- **Click a row** to hold the window open, also when you switch workspace. Click again to close it.
-- **Cards** show whatever a command prints: agent threads, builds, weather, system load.
+- **Widgets** show whatever a command prints, and control anything that plays: music, podcasts, a video in the browser.
+- **Terminal programs** get a small widget of their own. The program itself runs out of sight until you click the widget's heading.
+- **Web apps, agents and other programs** can sit there as a plain row. Hover it and its window opens beside the panel; move away and it hides, still running.
+- **Click** a heading or a row to hold its window open, also when you switch workspace. Click again to close it.
 - **Ask your agent** to change it. The **+** button starts the agent you set up in Omarchy with instructions for Sideboard.
 
 Web apps open in your own browser profile, so you stay signed in. Everything follows your Omarchy theme.
@@ -27,9 +28,9 @@ Your settings stay in `~/.config/omarchy/sideboard`.
 
 ## Make it yours
 
-Drag the panel's edge to resize it, and use the arrow at the bottom to collapse it to icons.
+Drag the panel's edge to resize it, and use the arrow at the bottom to collapse it to icons. Hovering an icon then shows its widget.
 
-![The panel collapsed to icons, with a card shown beside it](docs/collapsed.png)
+![The panel collapsed to icons, with a widget shown beside it](docs/collapsed.png)
 
 Everything else is in `~/.config/omarchy/sideboard/config.json`. Saving the file updates the panel at once, and mistakes are named at the bottom of the panel.
 
@@ -46,7 +47,7 @@ Everything else is in `~/.config/omarchy/sideboard/config.json`. Saving the file
 }
 ```
 
-A widget opens a `url`, a `terminal` command or an `app`, and shows the output of a `command` or a `qml` file of your own. It can do both: a card with system load that opens btop, for example.
+A widget shows the output of a `command`, the controls of a media `player`, or a `qml` file of your own. It opens a `url`, a `terminal` command or an `app`. It can do both: system load that opens btop, for example.
 
 [skills/sideboard/SKILL.md](skills/sideboard/SKILL.md) documents every setting, with recipes. It is written for coding agents and reads fine for people. To let your agent find it without the **+** button:
 
@@ -54,9 +55,22 @@ A widget opens a `url`, a `terminal` command or an `app`, and shows the output o
 
 Claude Code looks in `~/.claude/skills/` instead.
 
+## Podcasts with hedgehog
+
+[hedgehog](https://github.com/poletaevvlad/Hedgehog) is a podcast player for the terminal. Its widget has what you are listening to, the controls, and what to hear next:
+
+```json
+{ "id": "podcasts", "title": "Podcasts", "icon": "󰦔", "player": "hedgehog", "command": "sideboard-hedgehog", "interval": 60, "rowCommand": "sideboard-hedgehog play \"$1\"", "terminal": "hedgehog", "width": 900, "height": 700, "quitAfter": 10 }
+```
+
+Press play and hedgehog starts out of sight and goes on where you left it. `quitAfter` closes it ten minutes after you pause. Clicking another episode restarts hedgehog, since it can't be told to switch.
+
+Other terminal programs work the same way. If one can be controlled with media keys, `"player": "its-name"` is all it takes. For the rest, write a `command` that prints what the widget should say, or have your agent write it.
+
 ## Shortcuts
 
     omarchy-shell sideboard peek x        # hold X open, or close it
+    omarchy-shell sideboard play podcasts # play, starting the player out of sight
     omarchy-shell sideboard close
     omarchy-shell sideboard collapse      # icons only, and back
     omarchy-shell sideboard toggle        # hide the panel, and show it
@@ -69,12 +83,12 @@ Put one on a key in `~/.config/hypr/bindings.lua`:
 
 ## Good to know
 
-- Hidden windows keep running, so music keeps playing. Each web app also holds a few hundred MB. `"quitAfter": 10` closes a window once it has been hidden for ten minutes, as the X widget does from the start, and `"keep": "never"` closes it at once.
+- Hidden windows keep running, so music keeps playing. Each web app also holds a few hundred MB. `"quitAfter": 10` closes a window once it has been hidden for ten minutes, as the X widget does from the start, and `"keep": "never"` closes it at once. A window whose `player` is playing is left alone.
 - The panel itself costs next to nothing: it only does work when a card refreshes or a window is open.
 - A window you tile yourself becomes an ordinary window. The next hover starts a new one.
 - If you disable the plugin, windows it was hiding come back to your workspace after about ten seconds.
 - `command`, `rowCommand`, `terminal`, `app` and `qml` run with your permissions. Read a config from someone else before you use it.
-- The T3 Code card reads T3 Code's local database, read-only, and sends nothing anywhere. That database is not a public interface, so an update to T3 Code can break the card.
+- The T3 Code and hedgehog widgets read those programs' local databases, read-only, and send nothing anywhere. Those are not public interfaces, so an update can break the widget. To switch episode, the hedgehog widget also changes the file where hedgehog keeps which one it had open.
 
 ## How it works
 

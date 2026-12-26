@@ -10,7 +10,7 @@ var MAX_ROWS = 40
 var MAX_TEXT = 300
 
 var PANEL_KEYS = ["$schema", "side", "width", "collapsed", "reserve", "opacity", "monitor", "gap", "openDelay", "closeDelay", "widgets"]
-var WIDGET_KEYS = ["id", "title", "icon", "command", "interval", "rowCommand", "qml", "url", "terminal", "cwd", "app", "match", "width", "height", "keep", "quitAfter", "openOn", "enabled"]
+var WIDGET_KEYS = ["id", "title", "icon", "command", "interval", "rowCommand", "player", "qml", "url", "terminal", "cwd", "app", "match", "width", "height", "keep", "quitAfter", "openOn", "enabled"]
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -115,6 +115,7 @@ function parse(text) {
       command: string(source, "command", where),
       interval: number(source, "interval", 30, 1, 86400, where),
       rowCommand: string(source, "rowCommand", where),
+      player: string(source, "player", where).toLowerCase(),
       qml: string(source, "qml", where),
       url: string(source, "url", where),
       terminal: string(source, "terminal", where),
@@ -125,7 +126,7 @@ function parse(text) {
       height: Math.round(number(source, "height", 900, 0, 4000, where)),
       keep: choice(source, "keep", ["opened", "always", "never"], where),
       quitAfter: number(source, "quitAfter", 0, 0, 1440, where),
-      openOn: choice(source, "openOn", ["hover", "click"], where)
+      openOn: choice(source, "openOn", source.command || source.player || source.qml ? ["click", "hover"] : ["hover", "click"], where)
     }
     var opens = [widget.url, widget.terminal, widget.app].filter(function(value) { return value !== "" })
     if (opens.length > 1) {
@@ -136,8 +137,8 @@ function parse(text) {
       errors.push(where + "use either command or qml, not both")
       continue
     }
-    if (opens.length === 0 && !widget.command && !widget.qml) {
-      errors.push(where + "needs something to show (command or qml) or to open (url, terminal or app)")
+    if (opens.length === 0 && !widget.command && !widget.player && !widget.qml) {
+      errors.push(where + "needs something to show (command, player or qml) or to open (url, terminal or app)")
       continue
     }
     if (widget.url && !hostOf(widget.url)) {
@@ -231,10 +232,38 @@ function clip(value) {
   return value.length > MAX_TEXT ? value.slice(0, MAX_TEXT - 1) + "…" : value
 }
 
+function seconds(value) {
+  return typeof value === "number" && isFinite(value) && value > 0 ? value : 0
+}
+
+// 75 -> "1:15", 3675 -> "1:01:15"
+function clock(value) {
+  var total = Math.floor(seconds(value))
+  var parts = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+  if (parts[0] === 0) parts.shift()
+  return parts.map(function(part, i) { return i > 0 && part < 10 ? "0" + part : String(part) }).join(":")
+}
+
+// The media player a widget is about, from its names on the session bus. "any"
+// is whichever plays, or else the first there is.
+function pickPlayer(players, wanted) {
+  if (!wanted) return null
+  var found = players.filter(function(player) {
+    // playerctld and the like repeat what another player already says.
+    if (/\.playerctld$/.test(player.dbusName || "")) return false
+    if (wanted === "any") return true
+    return [player.dbusName, player.desktopEntry, player.identity].some(function(name) {
+      return String(name || "").toLowerCase().indexOf(wanted) !== -1
+    })
+  })
+  for (var i = 0; i < found.length; i++) if (found[i].isPlaying) return found[i]
+  return found.length > 0 ? found[0] : null
+}
+
 // What a card shows, from what its command printed: JSON, or plain lines.
 function card(output) {
   var text = String(output || "").trim()
-  var out = { value: "", alert: false, hidden: false, empty: "", rows: [] }
+  var out = { value: "", alert: false, hidden: false, empty: "", rows: [], resume: null }
   var data = null
   if (text.charAt(0) === "{") {
     try {
@@ -253,6 +282,15 @@ function card(output) {
   out.alert = data.alert === true
   out.hidden = data.hidden === true
   out.empty = clip(data.empty)
+  if (isObject(data.resume) && clip(data.resume.text)) {
+    out.resume = {
+      text: clip(data.resume.text),
+      detail: clip(data.resume.detail),
+      position: seconds(data.resume.position),
+      length: seconds(data.resume.length),
+      arg: typeof data.resume.arg === "string" ? data.resume.arg.slice(0, 2000) : ""
+    }
+  }
   var rows = Array.isArray(data.rows) ? data.rows.slice(0, MAX_ROWS) : []
   for (var i = 0; i < rows.length; i++) {
     var row = isObject(rows[i]) ? rows[i] : { text: rows[i] }

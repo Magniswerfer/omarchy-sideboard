@@ -1,0 +1,23 @@
+#!/bin/bash
+# Brings forward the window of a program on the session bus, or of the terminal
+# it runs in.
+#
+#   sideboard-window <bus name>
+#
+# Exits 1 if it has no window.
+
+pid=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s "$1" 2>/dev/null) || exit 1
+pid=${pid#u }
+windows=$(hyprctl clients -j) || exit 1
+name=$(</proc/"$pid"/comm)
+
+while [[ $pid =~ ^[0-9]+$ ]] && ((pid > 1)); do
+  # One terminal process can own many windows: the one named after it, then.
+  address=$(jq -r --argjson pid "$pid" --arg name "$name" \
+    '[.[] | select(.pid == $pid)] | sort_by(.title | ascii_downcase | contains($name | ascii_downcase) | not) | .[0].address // empty' <<<"$windows")
+  if [[ $address =~ ^0x[0-9a-f]+$ ]]; then
+    exec hyprctl dispatch "hl.dsp.focus({ window = \"address:$address\" })" >/dev/null
+  fi
+  pid=$(sed -n 's/^PPid:\t//p' "/proc/$pid/status" 2>/dev/null)
+done
+exit 1

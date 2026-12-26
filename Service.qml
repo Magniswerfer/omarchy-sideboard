@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Services.Mpris
 import qs.Commons
 import qs.Commons as Commons
 import "Config.js" as Config
@@ -94,6 +95,7 @@ Item {
     if (!config || !screen) return
     var values = Config.toLua(Config.engineConfig(config, screen.name))
     lua("if not sideboard then dofile(" + Config.toLua(pluginDir + "/hypr/sideboard.lua") + ") end sideboard.configure(" + values + ")")
+    sendBusy()
   }
   onScreenChanged: configure()
 
@@ -101,12 +103,37 @@ Item {
     return panel ? panel.rowOf(id) : { top: 0, bottom: 0 }
   }
   function peek(id) {
+    // Hovering doesn't pull windows from elsewhere, or start a second copy.
+    if (elsewhere(id)) return
     var row = rowOf(id)
     lua("sideboard.peek(" + Config.toLua(id) + "," + row.top + "," + row.bottom + ",false)")
   }
   function togglePeek(id) {
+    if (elsewhere(id)) {
+      finder.widgetId = id
+      finder.command = [pluginDir + "/bin/sideboard-window", playerOf(widgetsById[id]).dbusName]
+      finder.running = true
+    } else {
+      toggleOwn(id)
+    }
+  }
+  function toggleOwn(id) {
     var row = rowOf(id)
     lua("sideboard.toggle(" + Config.toLua(id) + "," + row.top + "," + row.bottom + ")")
+  }
+
+  // Whether a widget's player runs somewhere other than in the widget's own
+  // window, as when the user started it themselves.
+  function elsewhere(id) {
+    var widget = widgetsById[id]
+    return !!widget && widget.player !== "any" && !!playerOf(widget)
+      && running.indexOf(id) === -1 && launching.indexOf(id) === -1
+  }
+  Process {
+    id: finder
+    property string widgetId: ""
+    // A player without a window, such as a music daemon: open its widget's.
+    onExited: function(code) { if (code !== 0) root.toggleOwn(widgetId) }
   }
 
   Connections {
@@ -134,12 +161,69 @@ Item {
   }
   Component.onDestruction: lua("if sideboard then sideboard.detach() end")
 
+  // ------------------------------------------------------------- players
+
+  function playerOf(widget) {
+    return Config.pickPlayer(Mpris.players.values, widget ? widget.player : "")
+  }
+
+  // The widget whose window was started for its player, until that plays.
+  property string starting: ""
+  property bool playWhenReady: false
+  readonly property var startingPlayer: starting !== "" ? playerOf(widgetsById[starting]) : null
+  // It is on the bus before it has loaded what to play.
+  readonly property bool startingReady: !!startingPlayer && startingPlayer.trackTitle !== "" && startingPlayer.canPlay
+  readonly property bool startingDone: !!startingPlayer && startingPlayer.isPlaying
+  onStartingReadyChanged: if (startingReady && playWhenReady) Qt.callLater(function() { if (root.startingReady) root.startingPlayer.play() })
+  onStartingDoneChanged: if (startingDone) Qt.callLater(function() { root.starting = "" })
+  Timer {
+    interval: 20000
+    running: root.starting !== ""
+    onTriggered: root.starting = ""
+  }
+
+  // Starts a widget's window without showing it.
+  function start(id, thenPlay) {
+    playWhenReady = thenPlay
+    starting = id
+    lua("sideboard.start(" + Config.toLua(id) + ")")
+  }
+  // Plays what a widget's player has loaded, starting it first if need be.
+  function play(id) {
+    var widget = widgetsById[id]
+    var player = playerOf(widget)
+    if (player) player.play()
+    else if (widget && widget.opens) start(id, true)
+  }
+
+  // A window that is playing isn't idle, however long it has been hidden.
+  readonly property string busy: {
+    var ids = []
+    for (var id in widgetsById) {
+      var player = widgetsById[id].player !== "any" ? playerOf(widgetsById[id]) : null
+      if (player && player.isPlaying) ids.push(id)
+    }
+    return ids.join(" ")
+  }
+  property var sentBusy: []
+  onBusyChanged: sendBusy()
+  function sendBusy() {
+    var ids = busy === "" ? [] : busy.split(" ")
+    var code = sentBusy.filter(function(id) { return ids.indexOf(id) === -1 }).map(function(id) { return "sideboard.set_busy(" + Config.toLua(id) + ",false)" })
+      .concat(ids.map(function(id) { return "sideboard.set_busy(" + Config.toLua(id) + ",true)" }))
+    sentBusy = ids
+    if (code.length > 0) lua("if sideboard then " + code.join(" ") + " end")
+  }
+
   // ------------------------------------------------------------- commands
 
   // Runs a line from the config. `arg` came from a card's output, so it is
   // only ever "$1", never part of the line.
-  function runLine(line, arg) {
-    Quickshell.execDetached(["env", "-u", "MALLOC_CONF", "PATH=" + commandPath, "bash", "-c", line, "sideboard", arg])
+  function runLine(id, line, arg) {
+    Quickshell.execDetached({
+      command: ["env", "-u", "MALLOC_CONF", "PATH=" + commandPath, "SIDEBOARD_WIDGET=" + id, "bash", "-c", line, "sideboard", arg],
+      workingDirectory: configDir
+    })
   }
 
   function changeWithAgent() {
@@ -161,6 +245,16 @@ Item {
     }
     function close(): void { root.lua("sideboard.close()") }
     function quit(id: string): void { root.lua("sideboard.quit(" + Config.toLua(id) + ")") }
+    function start(id: string): string {
+      if (!root.widgetsById[id] || !root.widgetsById[id].opens) return "no peek called " + id
+      root.start(id, false)
+      return "ok"
+    }
+    function play(id: string): string {
+      if (!root.widgetsById[id] || !root.widgetsById[id].player) return "no player called " + id
+      root.play(id)
+      return "ok"
+    }
     function refresh(id: string): void { root.refreshRequested(id) }
     function status(): string {
       return JSON.stringify({

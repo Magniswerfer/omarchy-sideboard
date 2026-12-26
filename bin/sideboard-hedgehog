@@ -1,0 +1,118 @@
+#!/bin/bash
+# Podcasts from the hedgehog player as a Sideboard card.
+#
+#   sideboard-hedgehog              print the card: what to resume, and episodes to hear next
+#   sideboard-hedgehog play <id>    play an episode
+#
+# Goes with "player": "hedgehog", which shows and controls what is playing.
+# Reads hedgehog's own library, read-only. It is not a public interface, so an
+# update to hedgehog can change it; the card then shows the error.
+
+data="${XDG_DATA_HOME:-$HOME/.local/share}/hedgehog"
+
+card() {
+  if [[ ! -f $data/episodes ]]; then
+    echo '{"hidden":true}'
+    return
+  fi
+  local current=""
+  [[ -f $data/playing_episode ]] && read -r current <"$data/playing_episode"
+  [[ $current =~ ^[0-9]{1,18}$ ]] || current=0
+  # Durations and positions are in nanoseconds. Status 2 is finished.
+  sqlite3 -readonly -batch -init /dev/null -cmd ".timeout 2000" -cmd ".param set :current $current" "$data/episodes" <<'SQL'
+WITH open AS (
+  SELECT e.id, coalesce(nullif(e.title, ''), 'Untitled') AS title,
+         coalesce(f.title_override, f.title, '') AS feed,
+         julianday(e.publication_date) AS published,
+         e.position / 1000000000 AS position, coalesce(e.duration, 0) / 1000000000 AS length,
+         e.status = 0 AND julianday(e.publication_date) > julianday('now') - 7 AS fresh
+    FROM episodes e JOIN feeds f ON f.id = e.feed_id
+   WHERE e.status <> 2 AND NOT e.hidden AND f.enabled
+), ordered AS (
+  SELECT *, position > 0 AS begun,
+         row_number() OVER (ORDER BY id = :current DESC, position > 0 DESC, published DESC) AS place
+    FROM open
+), told AS (
+  SELECT *, CASE WHEN length - position >= 3600 THEN ((length - position) / 3600) || 'h ' ELSE '' END
+              || (max(length - position, 60) / 60 % 60) || 'm' AS remaining
+    FROM ordered WHERE place <= 6
+)
+SELECT json_object(
+  'value', (SELECT iif(count(*), count(*) || ' new', '') FROM open WHERE fresh),
+  'empty', 'No episodes left',
+  'resume', json((SELECT json_object('text', title, 'detail', feed, 'position', position, 'length', length, 'arg', CAST(id AS TEXT))
+                    FROM told WHERE place = 1)),
+  'rows', json((SELECT json_group_array(json_object(
+             'text', title,
+             'detail', concat_ws(' · ', iif(length > 0, remaining || iif(begun, ' left', ''), NULL),
+                                 iif((SELECT count(*) FROM feeds WHERE enabled) > 1, nullif(feed, ''), NULL)),
+             'tone', iif(begun, 'accent', ''), 'arg', CAST(id AS TEXT)))
+             FROM (SELECT * FROM told WHERE place > 1 ORDER BY place))));
+SQL
+}
+
+# --- over D-Bus, the way media keys reach it
+
+call() { busctl --user call "$name" /org/mpris/MediaPlayer2 "org.mpris.MediaPlayer2$1" "$2" >/dev/null; }
+
+# Sets name, status, position and track, or fails while hedgehog isn't running.
+look() {
+  local lines
+  name=$(busctl --user list --no-legend 2>/dev/null | grep -om1 '^org\.mpris\.MediaPlayer2\.hedgehog\.instance[0-9]*') || return 1
+  mapfile -t lines < <(busctl --user get-property "$name" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player PlaybackStatus Position Metadata 2>/dev/null)
+  ((${#lines[@]} == 3)) || return 1
+  status=${lines[0]#s \"} status=${status%\"} position=${lines[1]#x } track=${lines[2]}
+}
+
+# hedgehog can't be told which episode to play, but it starts on the one it had
+# open last. So this closes it, changes which one that was, and starts it again.
+play() {
+  local name status position track pid begun deadline before
+  if [[ ! $1 =~ ^[0-9]{1,18}$ || -z $SIDEBOARD_WIDGET ]]; then
+    echo "run this from a widget's rowCommand, with an episode's id" >&2
+    exit 1
+  fi
+  if look; then
+    # Once stopped it has let go of its episode, though it still names it.
+    if [[ $status != Stopped && $track == *"/Episodes/$1\""* ]]; then
+      call .Player Play
+      return
+    fi
+    pid=${name##*instance}
+    call "" Quit
+    for _ in {1..50}; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "hedgehog didn't close" >&2
+      exit 1
+    fi
+  fi
+  begun=$(sqlite3 -readonly -batch -init /dev/null -cmd ".timeout 2000" "$data/episodes" "SELECT position > 0 FROM episodes WHERE id = $1")
+  echo "$1" >"$data/playing_episode"
+  omarchy-shell sideboard quit "$SIDEBOARD_WIDGET"
+  omarchy-shell sideboard start "$SIDEBOARD_WIDGET"
+
+  # It takes "play" before the episode has loaded, says it is playing, and then
+  # stays silent. Loaded is when it has jumped to where the episode was left,
+  # or, for one never begun, when it knows how long it is.
+  deadline=$((SECONDS + 20))
+  until look && if ((begun)); then ((position > 0)); else [[ $track == *'"mpris:length"'* ]]; fi; do
+    ((SECONDS < deadline)) || exit 1
+    sleep 0.1
+  done
+  sleep 0.2
+  call .Player Play
+  # Press again if the time stands still, unless someone paused it meanwhile.
+  while ((SECONDS < deadline)) && look && before=$position && sleep 1.5 && look && [[ $status == Playing && $position == "$before" ]]; do
+    call .Player Pause
+    call .Player Play
+  done
+}
+
+case "$#:${1:-}" in
+0:) card ;;
+2:play) play "$2" ;;
+*) echo "usage: sideboard-hedgehog [play <id>]" >&2; exit 2 ;;
+esac

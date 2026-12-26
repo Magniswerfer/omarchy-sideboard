@@ -78,7 +78,7 @@ PanelWindow {
       x: Style.spacing.lg
       y: Style.spacing.lg
       width: flick.width - 2 * x
-      spacing: Style.spacing.sm
+      spacing: Style.spacing.md
 
       Repeater {
         id: repeater

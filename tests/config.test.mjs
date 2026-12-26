@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 
 const source = readFileSync(new URL("../Config.js", import.meta.url), "utf8").replace(".pragma library", "")
-const names = ["parse", "peekOf", "engineConfig", "toLua", "card", "shellPath"]
+const names = ["parse", "peekOf", "engineConfig", "toLua", "card", "clock", "pickPlayer", "shellPath"]
 const Config = new Function(`${source}\nreturn { ${names.join(", ")} }`)()
 
 const widgets = (...list) => Config.parse(JSON.stringify({ widgets: list }))
@@ -81,4 +81,45 @@ test("cards read JSON and plain text, and stay bounded", () => {
   assert.equal(card.rows[1].text, "plain")
   assert.equal(Config.card("x\n".repeat(500)).rows.length, 40)
   assert.equal(Config.card("x".repeat(5000)).rows[0].text.length, 300)
+})
+
+test("widgets that show something open on a click, launchers on hover", () => {
+  const parsed = widgets(
+    { id: "launcher", url: "https://a.b" },
+    { id: "card", url: "https://a.b", command: "true" },
+    { id: "music", app: "spotify", match: "spotify", player: "Spotify" },
+    { id: "asked", url: "https://a.b", command: "true", openOn: "hover" },
+    { id: "playing", player: "any" }
+  )
+  assert.deepEqual(parsed.errors, [])
+  assert.deepEqual(parsed.config.widgets.map(w => [w.openOn, w.player]),
+    [["hover", ""], ["click", ""], ["click", "spotify"], ["hover", ""], ["click", "any"]])
+})
+
+test("a card can say what its player would resume", () => {
+  const resume = value => Config.card(JSON.stringify({ resume: value })).resume
+  assert.deepEqual(resume({ text: "An\nepisode", detail: "Feed", position: 61.5, length: 3600, arg: "7" }),
+    { text: "An episode", detail: "Feed", position: 61.5, length: 3600, arg: "7" })
+  assert.deepEqual(resume({ text: "Bare", position: -4, length: "long", arg: 7 }),
+    { text: "Bare", detail: "", position: 0, length: 0, arg: "" })
+  for (const nothing of [null, undefined, "text", [], {}, { arg: "7" }]) assert.equal(resume(nothing), null)
+})
+
+test("times read as a clock", () => {
+  assert.deepEqual([0, 9, 75, 3675, 36000, -5, NaN].map(Config.clock), ["0:00", "0:09", "1:15", "1:01:15", "10:00:00", "0:00", "0:00"])
+})
+
+test("a player is found by name, and one that plays goes first", () => {
+  const at = (dbusName, isPlaying = false, extra = {}) => ({ dbusName: "org.mpris.MediaPlayer2." + dbusName, isPlaying, ...extra })
+  const hedgehog = at("hedgehog.instance12")
+  const browser = at("chromium.instance3", true)
+  const proxy = at("playerctld", true)
+  const named = at("x1", false, { desktopEntry: "Spotify" })
+  const all = [proxy, hedgehog, browser, named]
+  assert.equal(Config.pickPlayer(all, "hedgehog"), hedgehog)
+  assert.equal(Config.pickPlayer(all, "spotify"), named)
+  assert.equal(Config.pickPlayer(all, "any"), browser)
+  assert.equal(Config.pickPlayer([hedgehog], "any"), hedgehog)
+  assert.equal(Config.pickPlayer(all, "vlc"), null)
+  assert.equal(Config.pickPlayer(all, ""), null)
 })

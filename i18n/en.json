@@ -5,5 +5,13 @@
   "panel.collapse": "Collapse",
   "panel.expand": "Expand",
   "panel.change": "Change this panel with your agent",
-  "panel.noWidgets": "No widgets yet. Use + to add one with your agent, or edit ~/.config/omarchy/sideboard/config.json."
+  "panel.noWidgets": "No widgets yet. Use + to add one with your agent, or edit ~/.config/omarchy/sideboard/config.json.",
+  "player.nothing": "Nothing playing",
+  "player.play": "Play",
+  "player.pause": "Pause",
+  "player.back": "Back 15 seconds",
+  "player.forward": "Forward 30 seconds",
+  "player.previous": "Previous",
+  "player.next": "Next",
+  "widget.open": "Open"
 }

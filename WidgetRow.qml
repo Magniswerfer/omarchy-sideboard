@@ -1,13 +1,15 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Mpris
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Config.js" as Config
 
-// One widget: its heading, and under it what its command prints or its own QML
-// draws. Hovering or clicking it opens its peek, if it has one.
+// One widget: its heading, and under it its media player, what its command
+// prints or what its own QML draws. The heading opens its peek, if it has one:
+// on a click, or on hover for a widget that asks for that or shows nothing.
 Item {
   id: root
 
@@ -26,9 +28,12 @@ Item {
   readonly property bool isOpen: service.openPeek === widgetId
   readonly property bool isRunning: service.running.indexOf(widgetId) !== -1
   readonly property bool isLaunching: service.launching.indexOf(widgetId) !== -1
-  readonly property bool hasBody: widget.command !== "" || widget.qml !== ""
+  readonly property bool hasBody: widget.command !== "" || widget.player !== "" || widget.qml !== ""
+  readonly property var player: service.playerOf(widget)
+  readonly property bool playerStopped: !!player && player.playbackState === MprisPlaybackState.Stopped
 
-  visible: !card.hidden
+  // Only there to show a player: gone while there is none.
+  visible: !card.hidden && !(widget.player !== "" && !player && !widget.opens && widget.command === "" && widget.qml === "")
   implicitHeight: heading.height + (bodyInline.active ? bodyInline.height : 0)
   height: implicitHeight
 
@@ -44,7 +49,7 @@ Item {
     // fill the shell it runs from.
     command: ["timeout", "-k", "2", "30", "bash", "-c", "set -o pipefail; bash -c \"$1\" | head -c 65536", "sideboard", root.widget.command]
     workingDirectory: root.service.configDir
-    environment: ({ PATH: root.service.commandPath })
+    environment: ({ PATH: root.service.commandPath, SIDEBOARD_WIDGET: root.widgetId })
     stdout: StdioCollector { id: output }
     stderr: StdioCollector { id: problems }
     onExited: function(code) {
@@ -74,10 +79,14 @@ Item {
     }
   }
 
+  // Another episode or track, so probably other rows too.
+  readonly property string track: player && !playerStopped ? player.trackTitle : ""
+  onTrackChanged: if (loaded) refresh()
+
   // ------------------------------------------------------------- opening
 
-  // Collapsed, a card with nothing to open shows its body beside the panel.
-  readonly property bool usesPopup: collapsed && hasBody && !widget.opens
+  // Collapsed, a widget shows its body beside the panel.
+  readonly property bool usesPopup: collapsed && hasBody && !(widget.opens && widget.openOn === "hover")
   property bool popupOpen: false
   onUsesPopupChanged: popupOpen = false
 
@@ -105,7 +114,9 @@ Item {
   Rectangle {
     anchors.fill: parent
     radius: Math.min(Style.cornerRadius, Style.space(8))
+    // A widget is a card; one that only opens something is a plain row.
     color: root.isOpen ? Util.alpha(root.ink, Style.selectedFillAlpha)
+      : root.hasBody && !root.collapsed ? Util.alpha(root.ink, 0.05)
       : hover.hovered && root.widget.opens ? Util.alpha(root.ink, Style.hoverFillAlpha) : "transparent"
     Behavior on color { ColorAnimation { duration: Style.duration(120) } }
   }
@@ -117,12 +128,21 @@ Item {
     width: parent.width
     height: Style.space(34)
 
-    MouseArea {
+    Rectangle {
+      visible: root.hasBody && !root.collapsed && !root.isOpen
       anchors.fill: parent
+      radius: Math.min(Style.cornerRadius, Style.space(8))
+      color: headingArea.containsMouse ? Util.alpha(root.ink, Style.hoverFillAlpha) : "transparent"
+    }
+    MouseArea {
+      id: headingArea
+      anchors.fill: parent
+      hoverEnabled: true
       enabled: root.widget.opens
       cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
       onClicked: {
         openTimer.stop()
+        root.popupOpen = false
         root.service.togglePeek(root.widgetId)
       }
     }
@@ -155,7 +175,7 @@ Item {
       visible: !root.collapsed
       anchors { right: status.left; rightMargin: status.visible ? Style.spacing.md : 0; verticalCenter: parent.verticalCenter }
       textFormat: Text.PlainText
-      text: root.card.value
+      text: headingArea.containsMouse && root.hasBody ? root.strings.t("widget.open") : root.card.value
       color: root.card.alert ? Commons.Color.warning : Util.alpha(root.ink, 0.6)
       font.family: Style.font.family
       font.pixelSize: Style.font.bodySmall
