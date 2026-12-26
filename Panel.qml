@@ -23,6 +23,9 @@ PanelWindow {
   WlrLayershell.layer: WlrLayer.Top
   WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
   anchors { top: true; bottom: true; left: panel.left; right: !panel.left }
+  // One under the bar. At a fractional scale the bar can end halfway through a
+  // pixel, and with nothing behind it that line flickers as things redraw.
+  margins { top: -1; bottom: -1 }
   implicitWidth: panelWidth
   exclusiveZone: config.reserve ? panelWidth : 0
   color: "transparent"
@@ -165,7 +168,8 @@ PanelWindow {
     onPositionChanged: function(mouse) {
       if (!pressed) return
       var x = mapToItem(null, mouse.x, 0).x
-      panel.dragWidth = Math.round(Util.clamp(panel.left ? x : panel.width - x, 200, 900))
+      // In fours, which end on a whole pixel at 1.25, 1.5, 1.75 and 2 as well.
+      panel.dragWidth = 4 * Math.round(Util.clamp(panel.left ? x : panel.width - x, 200, 900) / 4)
     }
     onReleased: {
       if (panel.dragWidth > 0) panel.service.saveSettings({ width: panel.dragWidth })
