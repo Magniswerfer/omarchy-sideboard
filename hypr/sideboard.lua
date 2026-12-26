@@ -24,7 +24,7 @@ local conf = { peeks = {}, order = {}, side = "left", gap = 10, close_delay = 40
 local windows = {} -- peek id -> window address
 local rules = {} -- peek id -> the window rule that is on only while it launches
 local launching = {} -- peek id -> ms since its command ran
-local open = nil -- { id, held, top, bottom, away }
+local open = nil -- { id, held, top, bottom, away, shown, beside }
 local subscriptions = {}
 local tick_timer, launch_timer, detach_timer
 
@@ -99,6 +99,13 @@ local function panel(monitor)
   return 0, monitor.y + monitor.reserved.top
 end
 
+-- Changes whenever the panel moves, so that an open peek can follow it.
+local function panel_place()
+  local monitor = panel_monitor()
+  local edge, rows_y = panel(monitor)
+  return string.format("%s %d %d", monitor.name, edge, rows_y)
+end
+
 -- Where a peek goes: against the panel, level with its row, and always whole
 -- on the screen.
 local function place(peek, top, bottom)
@@ -146,6 +153,7 @@ local function reveal(focus)
   dispatch(hl.dsp.window.pin({ window = target, action = "on" }))
   dispatch(hl.dsp.window.alter_zorder({ window = target, mode = "top" }))
   open.shown = true
+  open.beside = panel_place()
   if focus then
     dispatch(hl.dsp.focus({ window = target }))
   end
@@ -246,6 +254,9 @@ local function tick()
   local window = window_of(open.id)
   if open.shown and window and not (window.pinned and window.floating) then
     return let_go(open.id)
+  end
+  if open.shown and open.beside ~= panel_place() then
+    reveal(false)
   end
   if open.held or pointer_near(window) then
     open.away = 0

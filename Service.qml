@@ -98,7 +98,7 @@ Item {
   onScreenChanged: configure()
 
   function rowOf(id) {
-    return panelLoader.item ? panelLoader.item.rowOf(id) : { top: 0, bottom: 0 }
+    return panel ? panel.rowOf(id) : { top: 0, bottom: 0 }
   }
   function peek(id) {
     var row = rowOf(id)
@@ -171,17 +171,21 @@ Item {
         held: root.held,
         launching: root.launching,
         running: root.running,
-        widgets: panelLoader.item ? panelLoader.item.report() : []
+        widgets: root.panel ? root.panel.report() : []
       }, null, 2)
     }
   }
 
-  LazyLoader {
-    id: panelLoader
-    active: root.shown && root.config !== null && root.screen !== null
+  // One panel, made anew for the screen it is on: unplugging a screen, or
+  // turning it off, closes its windows for good.
+  readonly property var panel: panels.instances.length > 0 ? panels.instances[0] : null
+  Variants {
+    id: panels
+    model: root.shown && root.config !== null && root.screen !== null ? [root.screen] : []
     Panel {
+      required property var modelData
       service: root
-      screen: root.screen
+      screen: modelData
     }
   }
 }
